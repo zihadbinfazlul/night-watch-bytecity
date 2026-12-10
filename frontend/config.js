@@ -7,7 +7,7 @@
 //   the frontend publicly (e.g., "https://night-watch-production.up.railway.app").
 
 window.NIGHT_WATCH_CONFIG = Object.freeze({
-  productionApiBaseUrl: "",
+  productionApiBaseUrl: "https://night-watch-bytecity-production.up.railway.app",
   developmentApiBaseUrl: "http://127.0.0.1:8000",
   requestTimeoutMs: 10000,
 });
