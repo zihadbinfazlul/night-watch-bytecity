@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Test and verification dependencies
+pytest>=8.0
+httpx>=0.27
+
