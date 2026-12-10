@@ -8,12 +8,80 @@ another night's state.
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional
 
 from .engine.features import History, HistoryEvent
 from .timeline import dhaka_hour
+
+
+class GivenUpSet:
+    """Compact interval-backed set of skipped seq numbers.
+
+    Prevents O(N) CPU/memory exhaustion when a caller jumps ahead by a huge
+    sequence number while remaining compatible with set-style membership and
+    equality checks used by tests.
+    """
+
+    def __init__(self) -> None:
+        self._ranges: list[list[int]] = []
+
+    def add(self, seq: int) -> None:
+        self.add_range(seq, seq + 1)
+
+    def add_range(self, start: int, end: int) -> None:
+        """Mark the half-open interval [start, end) as given up."""
+        if end <= start:
+            return
+        new_ranges: list[list[int]] = []
+        inserted = False
+        for lo, hi in self._ranges:
+            if hi < start:
+                new_ranges.append([lo, hi])
+            elif end < lo:
+                if not inserted:
+                    new_ranges.append([start, end])
+                    inserted = True
+                new_ranges.append([lo, hi])
+            else:
+                start = min(start, lo)
+                end = max(end, hi)
+        if not inserted:
+            new_ranges.append([start, end])
+        self._ranges = new_ranges
+
+    def __contains__(self, seq: object) -> bool:
+        if not isinstance(seq, int) or isinstance(seq, bool):
+            return False
+        for lo, hi in self._ranges:
+            if lo <= seq < hi:
+                return True
+        return False
+
+    def __len__(self) -> int:
+        return sum(hi - lo for lo, hi in self._ranges)
+
+    def __bool__(self) -> bool:
+        return bool(self._ranges)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, GivenUpSet):
+            return self._ranges == other._ranges
+        if isinstance(other, (set, frozenset)):
+            total = len(self)
+            if total != len(other):
+                return False
+            if total == 0:
+                return True
+            if total > 10_000:
+                return False
+            return all(item in self for item in other)
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        return f"GivenUpSet({self._ranges!r})"
 
 
 @dataclass
@@ -73,12 +141,14 @@ class Session:
     # --- out-of-order bookkeeping
     next_expected_seq: int = 1
     pending: dict[int, Any] = field(default_factory=dict)
-    given_up: set[int] = field(default_factory=set)
+    given_up: GivenUpSet = field(default_factory=GivenUpSet)
 
     # --- night state
     confirmed_fraud_payees: set[str] = field(default_factory=set)
     beneficiary_added_at: dict[tuple[str, str], datetime] = field(default_factory=dict)
     hold_usage: dict[int, int] = field(default_factory=dict)
+    ended: bool = False
+    last_activity: float = field(default_factory=time.monotonic)
 
     lock: threading.RLock = field(default_factory=threading.RLock)
 

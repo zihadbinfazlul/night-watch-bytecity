@@ -33,3 +33,8 @@ Thumbs.db
 # Local secrets and environment
 .env
 .env.*
+!.env.example
+
+# Monitoring logs
+*.log
+logs/

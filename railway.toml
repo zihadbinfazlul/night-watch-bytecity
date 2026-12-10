@@ -1,0 +1,16 @@
+# Railway deployment configuration for NIGHT WATCH persistent service.
+# Note: Railway is transitioning legacy Config-as-Code settings to dashboard/IaC;
+# keep these same values confirmed in the Railway Service Settings UI.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+numReplicas = 1
+sleepApplication = false
+healthcheckPath = "/health"
+healthcheckTimeout = 90
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
+

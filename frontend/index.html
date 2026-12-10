@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NIGHT WATCH — Real-Time Fraud Rule Engine</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="hero">
+      <div class="badge">BYTE CITY AI HACKATHON &middot; RUET CSE FEST 2K27 &middot; MISSION 01</div>
+      <h1>NIGHT WATCH</h1>
+      <p class="subtitle">
+        Real-time banking fraud-detection engine. Evaluates spoken-English rules,
+        maintains isolated per-night ledgers, and handles out-of-order and duplicate
+        deliveries over HTTP.
+      </p>
+    </header>
+
+    <main class="grid">
+      <section class="card" aria-labelledby="conn-heading">
+        <h2 id="conn-heading">Backend Connection</h2>
+        <p class="muted">
+          Configure the public HTTPS backend URL (Railway) or use the local
+          development endpoint when running locally.
+        </p>
+
+        <label class="field-label" for="api-base-url">Backend Base URL</label>
+        <div class="input-row">
+          <input
+            id="api-base-url"
+            type="url"
+            placeholder="https://your-service.up.railway.app"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="check-health-btn" type="button">Check /health</button>
+        </div>
+        <div id="health-status" class="status-pill status-idle" role="status">
+          Not checked yet
+        </div>
+        <p id="config-note" class="hint"></p>
+      </section>
+
+      <section class="card" aria-labelledby="demo-heading">
+        <h2 id="demo-heading">Live API Console (<code>POST /decide</code>)</h2>
+        <p class="muted">
+          Run a real session against the connected backend. No mocked responses:
+          every button sends a real HTTP request to <code>/decide</code>.
+        </p>
+
+        <div class="controls">
+          <label class="field-label" for="session-id">Session ID</label>
+          <input id="session-id" type="text" readonly />
+        </div>
+
+        <div class="button-group">
+          <button id="btn-start-session" type="button">1. Start Night (seq 1)</button>
+          <button id="btn-safe-transfer" type="button" disabled>2. Send Normal Transfer (seq 2)</button>
+          <button id="btn-hold-transfer" type="button" disabled>3. Send High-Value Transfer (seq 3)</button>
+          <button id="btn-reset-session" type="button" class="secondary">New Session ID</button>
+        </div>
+
+        <div id="action-feedback" class="feedback" role="status" aria-live="polite"></div>
+
+        <div class="response-box">
+          <div class="response-header">
+            <span>Latest Response</span>
+            <span id="response-meta" class="muted"></span>
+          </div>
+          <pre id="response-output">No request sent yet.</pre>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Endpoints: <code>GET /health</code> &middot; <code>POST /decide</code></span>
+      <span>Presented by Pubali Bank PLC &middot; Organised by Dept. of CSE, RUET</span>
+    </footer>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
+

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 import time
 from datetime import datetime
@@ -77,21 +78,48 @@ def _stored(status: int, body: dict[str, Any], event: Any) -> StoredResponse:
 class SessionStore:
     """All the nights this process is running, each fully isolated."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_sessions: Optional[int] = None) -> None:
         self._sessions: dict[str, Session] = {}
         self._lock = threading.RLock()
+        if max_sessions is None:
+            raw = os.getenv("NIGHT_WATCH_MAX_SESSIONS", "5000")
+            try:
+                max_sessions = max(1, int(raw))
+            except ValueError:
+                max_sessions = 5000
+        self._max_sessions = max(1, max_sessions)
 
     def get(self, session_id: str) -> Optional[Session]:
         with self._lock:
-            return self._sessions.get(session_id)
+            session = self._sessions.get(session_id)
+            if session is not None:
+                session.last_activity = time.monotonic()
+            return session
 
     def create(self, session_id: str) -> Session:
         with self._lock:
             session = self._sessions.get(session_id)
             if session is None:
+                if len(self._sessions) >= self._max_sessions:
+                    self._evict_one_locked()
                 session = Session(session_id=session_id)
                 self._sessions[session_id] = session
+            else:
+                session.last_activity = time.monotonic()
             return session
+
+    def _evict_one_locked(self) -> None:
+        """Evict the oldest ended session, or the oldest idle session."""
+        if not self._sessions:
+            return
+        victim_id = min(
+            self._sessions.keys(),
+            key=lambda sid: (
+                0 if self._sessions[sid].ended else 1,
+                self._sessions[sid].last_activity,
+            ),
+        )
+        self._sessions.pop(victim_id, None)
 
     def remove(self, session_id: str) -> None:
         with self._lock:
@@ -323,11 +351,13 @@ class NightOrchestrator:
                 stored = session.responses[seq]
                 return stored.status, stored.body
 
-        # Wait for the missing earlier event, up to the gap timeout.  The
-        # session lock is NOT held here: the earlier event has to be able to
-        # arrive and be processed while this one waits, which is exactly
-        # what happens inside an out-of-order wave.
-        deadline = time.monotonic() + (session.gap_timeout_ms / 1000.0)
+        # Wait for the missing earlier event, up to the gap timeout (capped so
+        # a caller-provided gap_timeout_ms cannot block a worker thread past the
+        # 8 s request budget).  The session lock is NOT held here: the earlier
+        # event has to be able to arrive and be processed while this one waits,
+        # which is exactly what happens inside an out-of-order wave.
+        effective_ms = min(session.gap_timeout_ms, 7000)
+        deadline = time.monotonic() + (effective_ms / 1000.0)
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -367,9 +397,9 @@ class NightOrchestrator:
     # ------------------------------------------------------------------
     def _skip_missing(self, session: Session, upto: int) -> None:
         """Give up on the seqs between the next expected one and `upto`."""
-        while session.next_expected_seq < upto:
-            session.given_up.add(session.next_expected_seq)
-            session.next_expected_seq += 1
+        if session.next_expected_seq < upto:
+            session.given_up.add_range(session.next_expected_seq, upto)
+            session.next_expected_seq = upto
 
     # ------------------------------------------------------------------
     def _drain(self, session: Session) -> None:
@@ -404,6 +434,7 @@ class NightOrchestrator:
             return 200, ack_body()
 
         if etype == SESSION_END:
+            session.ended = True
             self._record_history(session, event, ts)
             return 200, ack_body()
 

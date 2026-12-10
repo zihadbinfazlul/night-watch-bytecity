@@ -304,9 +304,10 @@ def _find_postfix_operator(segment: str) -> Optional[tuple[str, str, str]]:
                 continue
             head = segment[:idx].rstrip()
             # The number sits just before the comparison word; a unit word and
-            # a trailing "ago" may sit between them.
+            # a trailing "ago" may sit between them.  Use a non-backtracking
+            # character class so malformed inputs cannot trigger ReDoS.
             match = re.search(
-                r"(-?\d+)\s*(?:[a-z]+\s*)*$", head
+                r"(-?\d+)[a-z\s]*$", head
             )
             if not match:
                 continue
@@ -349,6 +350,10 @@ class Node:
         if self.kind == "not":
             return {"not": self.children[0].to_dict()}
         return {self.kind: [c.to_dict() for c in self.children]}
+
+
+MAX_RULE_TEXT_LENGTH = 16_384
+MAX_CONDITION_DEPTH = 64
 
 
 class CompilationError(Exception):
@@ -709,7 +714,7 @@ def _has_group_separator(segment: str) -> bool:
     return False
 
 
-def _parse_leaf(segment: str) -> Optional[Node]:
+def _parse_leaf(segment: str, depth: int = 0) -> Optional[Node]:
     """Parse one leaf: `<fact> <operator> <value>`.
 
     A leaf is a single comparison.  If the segment still carries group
@@ -720,6 +725,8 @@ def _parse_leaf(segment: str) -> Optional[Node]:
     ("it's a transfer to a payee they have never paid before").  Such a leaf
     compares the fact with `true`.
     """
+    if depth > MAX_CONDITION_DEPTH:
+        raise CompilationError("condition nesting too deep")
     segment = segment.strip().rstrip(".").strip()
     if not segment:
         return None
@@ -728,7 +735,7 @@ def _parse_leaf(segment: str) -> Optional[Node]:
     for marker in _NOT_MARKERS:
         if segment.startswith(marker):
             inner = segment[len(marker):]
-            child = _parse_condition(inner)
+            child = _parse_condition(inner, depth + 1)
             if child is None:
                 return None
             return Node(kind="not", children=[child])
@@ -796,8 +803,10 @@ def _is_boolean_fact(fact: str) -> bool:
     return fact in _BOOLEAN_FACTS
 
 
-def _parse_condition(text: str) -> Optional[Node]:
+def _parse_condition(text: str, depth: int = 0) -> Optional[Node]:
     """Parse a condition fragment into a node tree."""
+    if depth > MAX_CONDITION_DEPTH:
+        raise CompilationError("condition nesting too deep")
     text = _strip_group_tail(text)
     text = text.strip().rstrip(".").strip()
     if not text:
@@ -806,7 +815,7 @@ def _parse_condition(text: str) -> Optional[Node]:
     # An explicit "not" over the whole group.
     for marker in _NOT_MARKERS:
         if text.startswith(marker):
-            inner = _parse_condition(text[len(marker):])
+            inner = _parse_condition(text[len(marker):], depth + 1)
             if inner is None:
                 return None
             return Node(kind="not", children=[inner])
@@ -817,7 +826,7 @@ def _parse_condition(text: str) -> Optional[Node]:
             rest = text[len(marker):].lstrip(": ").strip()
             rest = re.sub(r"^(conditions?|are met|is met|apply)\b", "", rest).strip()
             parts = _split_top_level(rest, (",", " and "))
-            children = [_parse_condition(p) for p in parts]
+            children = [_parse_condition(p, depth + 1) for p in parts]
             if children and all(c is not None for c in children):
                 return Node(kind="all", children=list(children))
 
@@ -827,7 +836,7 @@ def _parse_condition(text: str) -> Optional[Node]:
             rest = text[len(marker):].lstrip(": ").strip()
             rest = re.sub(r"^(conditions?|are met|is met|apply)\b", "", rest).strip()
             parts = _split_top_level(rest, (",", " or "))
-            children = [_parse_condition(p) for p in parts]
+            children = [_parse_condition(p, depth + 1) for p in parts]
             if children and all(c is not None for c in children):
                 return Node(kind="any", children=list(children))
 
@@ -844,20 +853,22 @@ def _parse_condition(text: str) -> Optional[Node]:
     if intro:
         rest = intro.group(3)
         parts = _split_top_level(rest, (",", " and "))
-        children = [_parse_condition(p) for p in parts]
+        children = [_parse_condition(p, depth + 1) for p in parts]
         if children and all(c is not None for c in children):
             # "either ... or ..." inside the list stays an any-group.
             return Node(kind="all", children=list(children))
 
-    return _parse_group(text)
+    return _parse_group(text, depth + 1)
 
 
-def _parse_group(text: str) -> Optional[Node]:
+def _parse_group(text: str, depth: int = 0) -> Optional[Node]:
     """Parse a group of conditions.
 
     A group is a list of conjuncts joined by "and" / commas, each of which may
     itself be a disjunct ("either X or Y") or a leaf.
     """
+    if depth > MAX_CONDITION_DEPTH:
+        raise CompilationError("condition nesting too deep")
     # Split the group into conjuncts.  Commas and "and" both join conditions;
     # the desk says "A, and B" as often as "A and B".
     conjuncts = _split_conjuncts(text)
@@ -866,9 +877,9 @@ def _parse_group(text: str) -> Optional[Node]:
 
     if len(conjuncts) == 1:
         # A single conjunct: it must be a disjunction or a leaf.
-        return _parse_disjunct(conjuncts[0], allow_group=False)
+        return _parse_disjunct(conjuncts[0], allow_group=False, depth=depth + 1)
 
-    children = [_parse_disjunct(c, allow_group=False) for c in conjuncts]
+    children = [_parse_disjunct(c, allow_group=False, depth=depth + 1) for c in conjuncts]
     if any(c is None for c in children):
         return None
     return Node(kind="all", children=list(children))
@@ -881,8 +892,10 @@ def _split_conjuncts(text: str) -> list[str]:
     return [p for p in result if p]
 
 
-def _parse_disjunct(text: str, allow_group: bool = True) -> Optional[Node]:
+def _parse_disjunct(text: str, allow_group: bool = True, depth: int = 0) -> Optional[Node]:
     """Parse one conjunct: a leaf, an "either/or" group, or a nested group."""
+    if depth > MAX_CONDITION_DEPTH:
+        raise CompilationError("condition nesting too deep")
     text = text.strip().rstrip(".").strip()
     if not text:
         return None
@@ -892,7 +905,7 @@ def _parse_disjunct(text: str, allow_group: bool = True) -> Optional[Node]:
         rest = text[len("both "):]
         parts = _split_top_level(rest, (" and ",))
         if len(parts) >= 2:
-            children = [_parse_disjunct(p, allow_group=False) for p in parts]
+            children = [_parse_disjunct(p, allow_group=False, depth=depth + 1) for p in parts]
             if all(c is not None for c in children):
                 return Node(kind="all", children=list(children))
         # Only one side: "both" is a lead-in word, not part of the fact
@@ -907,25 +920,25 @@ def _parse_disjunct(text: str, allow_group: bool = True) -> Optional[Node]:
         rest = text[either_idx + len("either "):]
         parts = _split_top_level(rest, (" or ",))
         if len(parts) >= 2:
-            children = [_parse_disjunct(p, allow_group=False) for p in parts]
+            children = [_parse_disjunct(p, allow_group=False, depth=depth + 1) for p in parts]
             if all(c is not None for c in children):
                 return Node(kind="any", children=list(children))
 
-    leaf = _parse_leaf(text)
+    leaf = _parse_leaf(text, depth + 1)
     if leaf is not None:
         return leaf
 
     # "X or Y" -> any
     parts = _split_top_level(text, (" or ",))
     if len(parts) >= 2:
-        children = [_parse_disjunct(p, allow_group=False) for p in parts]
+        children = [_parse_disjunct(p, allow_group=False, depth=depth + 1) for p in parts]
         if all(c is not None for c in children):
             return Node(kind="any", children=list(children))
 
     # A nested group.  Only recurse when the caller allows it, so a segment
     # that cannot be broken apart does not loop forever.
     if allow_group:
-        return _parse_group(text)
+        return _parse_group(text, depth + 1)
     return None
 
 
@@ -1149,6 +1162,8 @@ def compile_rule_text(rule_id: str, text: str) -> CompiledRule:
     """
     if not isinstance(text, str) or not text.strip():
         raise CompilationError("empty rule text")
+    if len(text) > MAX_RULE_TEXT_LENGTH:
+        raise CompilationError("rule text exceeds maximum length")
 
     normalised = normalise(text)
 
@@ -1163,7 +1178,10 @@ def compile_rule_text(rule_id: str, text: str) -> CompiledRule:
     # condition ("Once that matches, don't check any further rules.").
     condition_text = _strip_stop_sentence(condition_text)
 
-    node = _parse_condition(condition_text)
+    try:
+        node = _parse_condition(condition_text)
+    except RecursionError as exc:
+        raise CompilationError("condition nesting too deep") from exc
     if node is None:
         raise CompilationError(
             f"cannot read the condition of {rule_id!r}: {condition_text!r}"

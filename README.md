@@ -12,9 +12,11 @@ engine read.
 ## Quick start
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
+
+For production runtime only (without `pytest`/`httpx`), use `pip install -r requirements.txt`.
 
 The service then answers:
 
@@ -35,10 +37,13 @@ Any host that can run a public HTTPS URL works. The grader only speaks HTTP
 and only sees the two endpoints above.
 
 * **Docker** — `docker build -t night-watch . && docker run -p 8000:8000 night-watch`
+* **Docker Compose (local dev)** — `docker compose up --build`
+* **Railway (Persistent HTTPS Service)** — see [DEPLOYMENT.md](DEPLOYMENT.md) and `railway.toml`
 * **A PaaS** — build command `pip install -r requirements.txt`, start command
-  `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+  `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`
 
-Bind to `0.0.0.0`, not `127.0.0.1`, or the platform will not reach it.
+Bind to `0.0.0.0`, not `127.0.0.1`, or the platform will not reach it. Keep
+`--workers 1` because session state is stored in memory per process.
 
 ---
 
@@ -149,11 +154,8 @@ state in memory, which is all the specification asks for.
 
 ## AI tools used
 
-The implementation was written with **Claude Code** (Anthropic) as an AI
-coding assistant, working from the official Problem Statement, the Rule
-Language and the official Night 0 dataset. The rule-language compiler, the
-feature engine and the test suite were built and reviewed iteratively with
-that assistant.
+* **Claude Code** (Anthropic) — used during the initial Mission 01 implementation of the rule-language compiler, feature engine, decision pipeline, ledger, and test suite from the official Problem Statement, Rule Language, and Night 0 dataset.
+* **Antigravity** (Google DeepMind) — used during production finalization for security auditing and hardening (ReDoS fix, condition depth/size bounds, `GivenUpSet` interval compression, CORS & security headers, session store bounds), production Docker/Railway configuration, static frontend console, health monitoring script, and regression testing.
 
 ---
 

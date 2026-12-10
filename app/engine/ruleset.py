@@ -24,6 +24,9 @@ from .compiler import (
 )
 
 
+MAX_RULES_PER_RULESET = 500
+
+
 def compile_ruleset(ruleset: dict[str, Any]) -> CompiledRuleset:
     """Compile every enabled rule of a ruleset.
 
@@ -49,6 +52,8 @@ def compile_ruleset(ruleset: dict[str, Any]) -> CompiledRuleset:
     raw_rules = ruleset.get("rules") or []
     if not isinstance(raw_rules, list):
         raise CompilationError("the ruleset's rules are not a list")
+    if len(raw_rules) > MAX_RULES_PER_RULESET:
+        raise CompilationError("too many rules in ruleset")
 
     compiled: list[CompiledRule] = []
     for rule in raw_rules:
