@@ -59,6 +59,7 @@ The suite has four parts:
 | `tests/test_rule_engine.py` | rule compilation, operators, the live ruleset |
 | `tests/test_banking.py` | the money pipeline, the ledger, holds and freezes |
 | `tests/test_spec_gaps.py` | the keyword table and the phrase-parsing edges |
+| `tests/test_event_types.py` | every event type's required fields, types and enums |
 | `tests/test_performance.py` | response times against the 8 s limit |
 | `tests/test_concurrency.py` | out-of-order waves, duplicate storms, races |
 | `tests/test_stress.py` | 1/5/10/25/50-way load |
@@ -76,6 +77,15 @@ python tests/check_compiler_night0.py
 python tests/check_feature_matcher.py
 python tests/check_eval.py
 python tests/check_keyword_table.py
+```
+
+`tests/live_smoke.py` exercises a *running* server over real HTTP — the
+readiness probe, a whole night, a rule-driven HOLD, and the malformed-JSON,
+unknown-session and unknown-type rejections:
+
+```bash
+uvicorn app.main:app --port 8099 &
+python tests/live_smoke.py http://127.0.0.1:8099
 ```
 
 ---
